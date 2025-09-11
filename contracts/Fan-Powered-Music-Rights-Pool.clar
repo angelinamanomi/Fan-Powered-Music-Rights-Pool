@@ -238,3 +238,103 @@
     none
   )
 )
+
+(define-map artist-reputation
+  {artist-id: uint}
+  {
+    total-pools-created: uint,
+    successful-pools: uint,
+    total-royalties-paid: uint,
+    reputation-score: uint,
+    last-activity: uint
+  }
+)
+
+(define-map artist-performance-history
+  {artist-id: uint, pool-id: uint}
+  {
+    pool-completed: bool,
+    royalties-paid: uint,
+    completion-block: uint
+  }
+)
+
+(define-read-only (get-artist-reputation (artist-id uint))
+  (match (map-get? artist-reputation {artist-id: artist-id})
+    rep (some rep)
+    none
+  )
+)
+
+(define-read-only (get-reputation-score (artist-id uint))
+  (match (map-get? artist-reputation {artist-id: artist-id})
+    rep (some (get reputation-score rep))
+    (some u0)
+  )
+)
+
+(define-read-only (calculate-reputation-score (artist-id uint))
+  (let
+    (
+      (rep (default-to 
+        {total-pools-created: u0, successful-pools: u0, total-royalties-paid: u0, reputation-score: u0, last-activity: u0}
+        (map-get? artist-reputation {artist-id: artist-id})
+      ))
+      (success-rate (if (> (get total-pools-created rep) u0)
+        (/ (* (get successful-pools rep) u100) (get total-pools-created rep))
+        u0))
+      (activity-bonus (if (< (- stacks-block-height (get last-activity rep)) u1008) u20 u0))
+      (volume-score (if (> (get total-royalties-paid rep) u50) (/ (get total-royalties-paid rep) u10000000) u0))
+    )
+    (+ success-rate activity-bonus volume-score)
+  )
+)
+
+(define-private (update-reputation-on-pool-creation (artist-id uint) (pool-id uint))
+  (let
+    (
+      (current-rep (default-to 
+        {total-pools-created: u0, successful-pools: u0, total-royalties-paid: u0, reputation-score: u0, last-activity: u0}
+        (map-get? artist-reputation {artist-id: artist-id})
+      ))
+      (updated-rep (merge current-rep {
+        total-pools-created: (+ (get total-pools-created current-rep) u1),
+        last-activity: stacks-block-height
+      }))
+    )
+    (map-set artist-reputation {artist-id: artist-id} 
+      (merge updated-rep {reputation-score: (calculate-reputation-score artist-id)}))
+    (map-set artist-performance-history {artist-id: artist-id, pool-id: pool-id}
+      {pool-completed: false, royalties-paid: u0, completion-block: u0})
+  )
+)
+
+(define-private (update-reputation-on-withdrawal (artist-id uint) (pool-id uint))
+  (let
+    (
+      (current-rep (unwrap-panic (map-get? artist-reputation {artist-id: artist-id})))
+      (updated-rep (merge current-rep {
+        successful-pools: (+ (get successful-pools current-rep) u1),
+        last-activity: stacks-block-height
+      }))
+    )
+    (map-set artist-reputation {artist-id: artist-id}
+      (merge updated-rep {reputation-score: (calculate-reputation-score artist-id)}))
+    (map-set artist-performance-history {artist-id: artist-id, pool-id: pool-id}
+      {pool-completed: true, royalties-paid: u0, completion-block: stacks-block-height})
+  )
+)
+
+(define-private (update-reputation-on-royalty (artist-id uint) (amount uint))
+  (let
+    (
+      (current-rep (unwrap-panic (map-get? artist-reputation {artist-id: artist-id})))
+      (updated-rep (merge current-rep {
+        total-royalties-paid: (+ (get total-royalties-paid current-rep) amount),
+        last-activity: stacks-block-height
+      }))
+    )
+    (map-set artist-reputation {artist-id: artist-id}
+      (merge updated-rep {reputation-score: (calculate-reputation-score artist-id)}))
+  )
+)
