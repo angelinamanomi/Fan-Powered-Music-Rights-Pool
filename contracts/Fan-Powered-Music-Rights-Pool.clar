@@ -338,3 +338,65 @@
       (merge updated-rep {reputation-score: (calculate-reputation-score artist-id)}))
   )
 )
+
+(define-constant ERR_PORTFOLIO_LIMIT (err u108))
+
+(define-map investor-portfolio
+  {investor: principal, index: uint}
+  {
+    pool-id: uint,
+    artist-id: uint,
+    amount-invested: uint,
+    joined-at: uint
+  }
+)
+
+(define-map investor-stats
+  {investor: principal}
+  {
+    total-pools: uint,
+    total-invested: uint,
+    total-claimed: uint,
+    unique-artists: uint,
+    first-investment: uint
+  }
+)
+
+(define-map investor-artist-set
+  {investor: principal, artist-id: uint}
+  {exists: bool}
+)
+
+(define-private (add-to-portfolio (investor principal) (pool-id uint) (artist-id uint) (amount uint))
+  (let
+    (
+      (stats (default-to 
+        {total-pools: u0, total-invested: u0, total-claimed: u0, unique-artists: u0, first-investment: stacks-block-height}
+        (map-get? investor-stats {investor: investor})
+      ))
+      (is-new-artist (is-none (map-get? investor-artist-set {investor: investor, artist-id: artist-id})))
+    )
+    (map-set investor-portfolio {investor: investor, index: (get total-pools stats)}
+      {pool-id: pool-id, artist-id: artist-id, amount-invested: amount, joined-at: stacks-block-height}
+    )
+    (if is-new-artist
+      (map-set investor-artist-set {investor: investor, artist-id: artist-id} {exists: true})
+      true
+    )
+    (map-set investor-stats {investor: investor}
+      (merge stats {
+        total-pools: (+ (get total-pools stats) u1),
+        total-invested: (+ (get total-invested stats) amount),
+        unique-artists: (if is-new-artist (+ (get unique-artists stats) u1) (get unique-artists stats))
+      })
+    )
+  )
+)
+
+(define-read-only (get-portfolio-stats (investor principal))
+  (map-get? investor-stats {investor: investor})
+)
+
+(define-read-only (get-portfolio-entry (investor principal) (index uint))
+  (map-get? investor-portfolio {investor: investor, index: index})
+)
