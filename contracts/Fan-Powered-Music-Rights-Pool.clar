@@ -10,6 +10,9 @@
 (define-constant MIN_INVESTMENT u1000000)
 (define-constant ROYALTY_DISTRIBUTION_PERIOD u144)
 
+(define-constant ERR_REFUND_NOT_ALLOWED (err u109))
+(define-constant ERR_ALREADY_REFUNDED (err u110))
+
 (define-data-var next-artist-id uint u1)
 (define-data-var next-pool-id uint u1)
 
@@ -399,4 +402,57 @@
 
 (define-read-only (get-portfolio-entry (investor principal) (index uint))
   (map-get? investor-portfolio {investor: investor, index: index})
+)
+
+(define-public (refund-underfunded-investment (pool-id uint))
+  (let
+    (
+      (pool (unwrap! (map-get? investment-pools {pool-id: pool-id}) ERR_POOL_NOT_FOUND))
+      (investment (unwrap! (map-get? pool-investments {pool-id: pool-id, investor: tx-sender}) ERR_NOT_INVESTOR))
+      (refund-amount (get amount investment))
+      (new-pool-amount (- (get current-amount pool) refund-amount))
+    )
+    (asserts! (get active pool) ERR_REFUND_NOT_ALLOWED)
+    (asserts! (>= stacks-block-height (get end-block pool)) ERR_REFUND_NOT_ALLOWED)
+    (asserts! (< (get current-amount pool) (get target-amount pool)) ERR_REFUND_NOT_ALLOWED)
+    (asserts! (> refund-amount u0) ERR_ALREADY_REFUNDED)
+    
+    (map-set investment-pools {pool-id: pool-id}
+      (merge pool {current-amount: new-pool-amount})
+    )
+    
+    (map-set pool-investments {pool-id: pool-id, investor: tx-sender}
+      (merge investment {amount: u0})
+    )
+    
+    (try! (as-contract (stx-transfer? refund-amount tx-sender tx-sender)))
+    
+    (ok refund-amount)
+  )
+)
+
+(define-read-only (is-pool-underfunded (pool-id uint))
+  (match (map-get? investment-pools {pool-id: pool-id})
+    pool (if (and 
+               (get active pool)
+               (>= stacks-block-height (get end-block pool))
+               (< (get current-amount pool) (get target-amount pool)))
+            (some true)
+            (some false))
+    none
+  )
+)
+
+(define-read-only (get-refundable-amount (pool-id uint) (investor principal))
+  (match (map-get? investment-pools {pool-id: pool-id})
+    pool (if (and 
+               (get active pool)
+               (>= stacks-block-height (get end-block pool))
+               (< (get current-amount pool) (get target-amount pool)))
+            (match (map-get? pool-investments {pool-id: pool-id, investor: investor})
+              investment (some (get amount investment))
+              none)
+            none)
+    none
+  )
 )
